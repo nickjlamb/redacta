@@ -2,6 +2,15 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.nickjlamb/redacta-mcp",
   "description": "Keep patient identifiers out of AI agent context — a local privacy boundary for healthcare agents.",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/nickjlamb/redacta/main/mcp-server/icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "128x128"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/nickjlamb/redacta",
     "source": "github"
