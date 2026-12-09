@@ -15,12 +15,12 @@
     "url": "https://github.com/nickjlamb/redacta",
     "source": "github"
   },
-  "version": "2.1.1",
+  "version": "3.0.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "redacta-mcp",
-      "version": "2.1.1",
+      "version": "3.0.0",
       "transport": {
         "type": "stdio"
       }

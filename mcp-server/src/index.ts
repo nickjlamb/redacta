@@ -14,14 +14,16 @@
  * Everything runs locally in this process — no network calls.
  */
 
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { McpServer, acceptedContent, inputRequired, inputResponse } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { Redactor, isValidTokenMap, reinstate, selfCheck } from "@pharmatools/redacta";
 import { makeAuditSink } from "./audit.js";
-import { Boundary, BoundaryError, type Category } from "./boundary.js";
+import { Boundary, BoundaryError, type Category, type Confirmation, type ReleaseKind } from "./boundary.js";
 import { loadConfig, type Config } from "./config.js";
 
 const jsonResult = (data: unknown) => ({
@@ -56,9 +58,116 @@ const CATEGORIES_SCHEMA = z
       "fax, licence, device-serial, VIN and health-plan numbers."
   );
 
-export function createServer(config: Config = loadConfig()): McpServer {
-  const server = new McpServer({ name: "redacta", version: "2.1.1" });
+export const SERVER_VERSION = "3.0.0";
+
+/**
+ * The skills/ folder. Beside dist/ in the npm package (../skills), and beside
+ * server.mjs in the desktop-extension bundle (./skills).
+ */
+export function skillsDir(): string {
+  for (const rel of ["./skills", "../skills"]) {
+    const dir = fileURLToPath(new URL(rel, import.meta.url));
+    if (existsSync(dir)) return dir;
+  }
+  return fileURLToPath(new URL("../skills", import.meta.url));
+}
+
+/** Load the skills once per process. strict: a malformed skill stops start-up. */
+export function loadRedactaSkills(dir: string = skillsDir()): Promise<SkillCatalog> {
+  return loadSkills(dir, { strict: true });
+}
+
+const CONFIRM_SCHEMA = z.object({ confirm: z.boolean() });
+
+/** The form the client shows. One yes/no field; the answer carries no data. */
+const CONFIRM_FORM = {
+  type: "object" as const,
+  properties: {
+    confirm: {
+      type: "boolean" as const,
+      title: "Release",
+      description: "Tick to release the restored identifiers.",
+    },
+  },
+  required: ["confirm"],
+};
+
+function confirmMessage(kind: ReleaseKind, tokens: number): string {
+  const n = `${tokens} identifier${tokens === 1 ? "" : "s"}`;
+  return kind === "file"
+    ? `Redacta: restore ${n} and write the result to a file in your release folder? ` +
+        "The restored text will not be shown in this conversation."
+    : `Redacta: restore ${n} and show the result in this conversation? ` +
+        "The AI model will be able to see the restored personal details.";
+}
+
+/** Whether this client declared that it can show a confirmation prompt (elicitation). */
+function clientCanAsk(server: McpServer, ctx: { mcpReq: { envelope?: unknown } }): boolean {
+  const envelope = (ctx.mcpReq.envelope ?? {}) as Record<string, unknown>;
+  const caps = (envelope["io.modelcontextprotocol/clientCapabilities"] ??
+    envelope.clientCapabilities ??
+    server.server.getClientCapabilities()) as { elicitation?: unknown } | undefined;
+  return Boolean(caps?.elicitation);
+}
+
+export function createServer(config: Config = loadConfig(), skills?: SkillCatalog): McpServer {
+  const server = new McpServer({ name: "redacta", version: SERVER_VERSION });
   const boundary = new Boundary(config, makeAuditSink(config.auditLog));
+
+  /**
+   * A release asks the user first. The handler runs once to ask and again with
+   * the answer, so nothing is written or returned until a confirmed run. A
+   * client that cannot ask gets the release without a prompt ("ask" mode, the
+   * receipt says so) or a refusal ("require" mode).
+   */
+  const confirmedRelease = (
+    kind: ReleaseKind,
+    text: string,
+    sessionId: string,
+    ctx: { mcpReq: { envelope?: unknown; inputResponses?: unknown } },
+    release: (confirmation: Confirmation) => unknown
+  ) => {
+    let tokens: number;
+    try {
+      ({ tokens } = boundary.prepareRelease(kind, text, sessionId));
+    } catch (err) {
+      return guarded(() => {
+        throw err;
+      });
+    }
+    const responses = ctx.mcpReq.inputResponses as Record<string, unknown> | undefined;
+    const answer = inputResponse(responses, "confirm");
+    if (answer.kind === "elicit") {
+      const yes =
+        answer.action === "accept" &&
+        acceptedContent(responses, "confirm", CONFIRM_SCHEMA)?.confirm === true;
+      if (!yes) {
+        boundary.recordDeclined(kind, sessionId);
+        return jsonResult({
+          released: false,
+          reason: "The user declined the release. Nothing was written or restored.",
+        });
+      }
+      return guarded(() => release("user"));
+    }
+    if (clientCanAsk(server, ctx)) {
+      return inputRequired({
+        inputRequests: {
+          confirm: inputRequired.elicit({
+            message: confirmMessage(kind, tokens),
+            requestedSchema: CONFIRM_FORM,
+          }),
+        },
+      });
+    }
+    if (config.confirmRelease === "require") {
+      return errorResult(
+        "This server requires the user to confirm each release, and this " +
+          "client cannot show a confirmation prompt. Nothing was released."
+      );
+    }
+    return guarded(() => release("not_asked"));
+  };
 
   // ---------------------------------------------------------------------
   // Privacy-boundary tools (v2)
@@ -81,10 +190,10 @@ export function createServer(config: Config = loadConfig()): McpServer {
         "text, an opaque session_id for later controlled restoration, a " +
         "count of what was replaced, and a self-check of possible leftovers. " +
         "Sessions expire automatically.",
-      inputSchema: {
+      inputSchema: z.object({
         text: z.string().describe("The text to protect."),
         categories: CATEGORIES_SCHEMA,
-      },
+      }),
     },
     async ({ text, categories }) =>
       guarded(() => boundary.protect(text, categories as Category[] | undefined))
@@ -106,18 +215,21 @@ export function createServer(config: Config = loadConfig()): McpServer {
           "configured release directory (REDACTA_RELEASE_DIR). Returns only " +
           "a receipt — file path, size, and counts — so restored data never " +
           "enters the model context. This is the privacy-preserving way to " +
-          "complete the round trip.",
-        inputSchema: {
+          "complete the round trip. The user is asked to confirm first " +
+          "where the client supports it.",
+        inputSchema: z.object({
           text: z
             .string()
             .describe("Text containing Redacta tokens to restore."),
           session_id: z
             .string()
             .describe("The session_id returned by protect."),
-        },
+        }),
       },
-      async ({ text, session_id }) =>
-        guarded(() => boundary.releaseToFile(text, session_id))
+      async ({ text, session_id }, ctx) =>
+        confirmedRelease("file", text, session_id, ctx, (c) =>
+          boundary.releaseToFile(text, session_id, c)
+        )
     );
   }
 
@@ -136,18 +248,21 @@ export function createServer(config: Config = loadConfig()): McpServer {
           "so restored personal data WILL enter the MCP client and " +
           "potentially the model context. Only use in trusted environments. " +
           "This tool is only available because the server operator enabled " +
-          "it (REDACTA_RELEASE=client or both). Prefer release_to_file.",
-        inputSchema: {
+          "it (REDACTA_RELEASE=client or both). The user is asked to confirm " +
+          "first where the client supports it. Prefer release_to_file.",
+        inputSchema: z.object({
           text: z
             .string()
             .describe("Text containing Redacta tokens to restore."),
           session_id: z
             .string()
             .describe("The session_id returned by protect."),
-        },
+        }),
       },
-      async ({ text, session_id }) =>
-        guarded(() => boundary.releaseToClient(text, session_id))
+      async ({ text, session_id }, ctx) =>
+        confirmedRelease("client", text, session_id, ctx, (c) =>
+          boundary.releaseToClient(text, session_id, c)
+        )
     );
   }
 
@@ -168,10 +283,10 @@ export function createServer(config: Config = loadConfig()): McpServer {
         "values — plus the sanitised text and a general self-check. Scope " +
         "is verbatim reappearance only: paraphrases and inferred identities " +
         "are not detected.",
-      inputSchema: {
+      inputSchema: z.object({
         text: z.string().describe("Model output to inspect."),
         session_id: z.string().describe("The session_id returned by protect."),
-      },
+      }),
     },
     async ({ text, session_id }) =>
       guarded(() => boundary.checkOutput(text, session_id))
@@ -190,9 +305,9 @@ export function createServer(config: Config = loadConfig()): McpServer {
         "Delete a session's private mapping immediately instead of waiting " +
         "for expiry. Idempotent. After this, no restoration is possible for " +
         "that session.",
-      inputSchema: {
+      inputSchema: z.object({
         session_id: z.string().describe("The session_id to discard."),
-      },
+      }),
     },
     async ({ session_id }) => guarded(() => boundary.discard(session_id))
   );
@@ -217,10 +332,10 @@ export function createServer(config: Config = loadConfig()): McpServer {
           "in the client and potentially the model context. Kept for " +
           "backward compatibility and client-managed workflows. Prefer " +
           "protect, which keeps the mapping server-side.",
-        inputSchema: {
+        inputSchema: z.object({
           text: z.string().describe("The text to redact."),
           categories: CATEGORIES_SCHEMA,
-        },
+        }),
       },
       async ({ text, categories }) => {
         const cats =
@@ -253,12 +368,12 @@ export function createServer(config: Config = loadConfig()): McpServer {
           "client (from the legacy redact tool). Restored personal data " +
           "will appear in this tool result. For session-based restoration " +
           "that keeps mappings server-side, use protect + release_to_file.",
-        inputSchema: {
+        inputSchema: z.object({
           text: z.string().describe("Text containing Redacta tokens to restore."),
           token_map: z
-            .record(z.string())
+            .record(z.string(), z.string())
             .describe('Token map, e.g. {"[NHS_NUMBER_1]": "943 476 5919"}.'),
-        },
+        }),
       },
       async ({ text, token_map }) => {
         if (!isValidTokenMap(token_map)) {
@@ -285,21 +400,27 @@ export function createServer(config: Config = loadConfig()): McpServer {
           "identifier (long numbers, emails, postcodes, URLs). A second pair " +
           "of eyes, not a guarantee. Returns a list of possible leftovers to " +
           "review.",
-        inputSchema: {
+        inputSchema: z.object({
           text: z.string().describe("Redacted text to re-scan."),
-        },
+        }),
       },
       async ({ text }) => jsonResult({ findings: selfCheck(text) })
     );
   }
 
+  skills?.attach(server);
+
   return server;
 }
 
 async function main() {
-  const server = createServer();
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  const config = loadConfig();
+  const skills = await loadRedactaSkills();
+  // serveStdio pins one server per connection, for a 2025-era (initialize) or a
+  // 2026-07-28 opening alike, so a connection's sessions live in one Boundary.
+  serveStdio(() => createServer(config, skills), {
+    onerror: (err) => console.error("Redacta stdio error:", err.message),
+  });
   // stderr so we don't corrupt the stdio JSON-RPC channel
   console.error("Redacta MCP server (privacy boundary) running on stdio");
 }

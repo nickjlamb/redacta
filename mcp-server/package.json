@@ -1,6 +1,6 @@
 {
   "name": "redacta-mcp",
-  "version": "2.1.1",
+  "version": "3.0.0",
   "mcpName": "io.github.nickjlamb/redacta-mcp",
   "description": "MCP server that acts as a stateful privacy boundary: pseudonymises patient identifiers and PII before they reach an AI agent, keeps the reversal mapping outside the model context, and restores identifiers only at the trusted boundary. Runs locally, nothing leaves your machine.",
   "license": "MIT-0",
@@ -19,7 +19,8 @@
     "redacta-mcp": "dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "keywords": [
     "mcp",
@@ -41,14 +42,18 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/server": "2.5.0",
     "@pharmatools/redacta": "^1.4.0",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@types/node": "^20.14.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.4.0",
     "vitest": "^4.1.11"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

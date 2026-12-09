@@ -146,3 +146,24 @@ medication classification; date generalisation; framework adapters; hosted
 gateway. `check_output` detects **verbatim** reappearance only — not
 paraphrase, inference, or data learned through another channel — and the README
 must say so.
+
+## 11. Release confirmation (3.0)
+
+Release is the only operation that undoes the boundary, so it now asks the
+user. `release_to_file` and `release_to_client` first run every check a
+release makes (mode, release directory, session) without releasing, then
+return an MCP input request (elicitation) asking for a yes/no. The prompt names
+the number of identifiers and the destination, never a value. The handler runs
+again with the answer and releases only on an explicit yes, so a retried or
+duplicated request cannot write twice. A decline is audited as
+`release_declined`.
+
+Clients that cannot show a prompt are handled by operator policy
+(`REDACTA_CONFIRM_RELEASE`): `ask` (default) releases and records
+`confirmation: "not_asked"` in the receipt and audit line, since configuring a
+release directory is already consent; `require` refuses.
+
+The same server code serves 2025-era clients (the SDK sends a real
+`elicitation/create` request) and 2026-07-28 clients (an input-required result
+that the client answers and retries). Tests cover both, plus decline, cancel,
+an unticked box and both policies.

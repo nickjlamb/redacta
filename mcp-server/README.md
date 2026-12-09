@@ -32,11 +32,37 @@ app. Listed in
 | Tool | What it does |
 |------|--------------|
 | `protect` | Redact text; the token map stays server-side. Returns protected text, an opaque `session_id`, a category report, and a self-check. |
-| `release_to_file` | Restore identifiers into text from a protected session, writing the result to a file inside `REDACTA_RELEASE_DIR` (atomic, `0600`, generated filename). Returns a receipt only — restored data never enters the model context. |
-| `release_to_client` | Opt-in (`REDACTA_RELEASE=client\|both`): returns restored text in the tool result, for trusted environments. Carries an explicit warning. |
+| `release_to_file` | Restore identifiers into text from a protected session, writing the result to a file inside `REDACTA_RELEASE_DIR` (atomic, `0600`, generated filename). Returns a receipt only — restored data never enters the model context. Asks the user to confirm first (see [Release confirmation](#release-confirmation)). |
+| `release_to_client` | Opt-in (`REDACTA_RELEASE=client\|both`): returns restored text in the tool result, for trusted environments. Carries an explicit warning, and asks the user to confirm first. |
 | `check_output` | Scan model output for verbatim reappearance of a session's original values (spacing/dash/case tolerant) and re-tokenise anything found. Reports leaked categories — never the raw values. |
 | `discard_session` | Delete a session's mapping immediately instead of waiting for expiry. |
 | `redact`, `reinstate`, `self_check` | **Legacy (v1)** — unchanged, for backward compatibility and client-managed workflows. `redact` returns the token map to the caller, which places the reversal key in the client and potentially the model context; prefer `protect`. Hide with `REDACTA_LEGACY_TOOLS=0`. |
+
+## Skill
+
+The server also serves a skill over MCP (the `io.modelcontextprotocol/skills`
+extension): `protect-and-release`, a written workflow that tells the model to
+protect text first, work only with the tokens, run `check_output` on its draft,
+release with `release_to_file`, and discard the session. Clients that support
+the extension load it from the server, so it updates with each release. It is
+in [`skills/`](skills/), and ships in the npm package and the desktop
+extension.
+
+## Release confirmation
+
+Putting identifiers back is the one step that undoes the protection, so both
+release tools ask the user before doing it. The prompt says how many
+identifiers would be restored and where they would go, and names none of them.
+Nothing is written or returned until the user says yes; a no, a cancel or an
+unticked box leaves nothing behind, and the audit log records
+`release_declined`. A release that would fail anyway (release disabled, no
+release folder, unknown session) fails before anyone is asked.
+
+A client that cannot show a confirmation prompt (one without MCP
+elicitation support) still gets the release by default, because setting a
+release folder is already the operator's consent; the receipt then says
+`"confirmation": "not_asked"` instead of `"user"`. Set
+`REDACTA_CONFIRM_RELEASE=require` to refuse releases from such clients instead.
 
 ## Sessions
 
@@ -88,6 +114,15 @@ release folder and Claude sees only the receipt.
 | `REDACTA_MAX_SESSIONS` | `64` | Concurrent session cap |
 | `REDACTA_AUDIT_LOG` | *(unset)* | Path to a JSONL audit log (events + category counts + hashed session IDs; never source text, values, or mappings) |
 | `REDACTA_LEGACY_TOOLS` | `1` | `0` hides the v1 `redact` / `reinstate` / `self_check` tools |
+| `REDACTA_CONFIRM_RELEASE` | `ask` | `ask`: confirm each release with the user where the client can show a prompt, otherwise release and note it in the receipt. `require`: refuse releases from clients that cannot ask |
+
+## Upgrading to v3
+
+v3 moves to the MCP TypeScript SDK v2 and serves both 2025-era MCP clients and
+2026-07-28 clients. Tool names and inputs are unchanged. What changes: releases
+ask the user to confirm first (see above), release receipts gain a
+`confirmation` field, the server serves the `protect-and-release` skill, and
+Node.js 20 or later is required.
 
 ## Migrating from v1
 
