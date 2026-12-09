@@ -44,17 +44,30 @@ Redacta put the identifiers back at the end, outside the conversation.
    user's release folder and returns only a receipt.
    - The user may be asked to confirm. If they decline, nothing is written;
      tell them so and stop.
-   - If release is not configured (no release folder), say that and give the
-     user the protected text instead.
+   - If release is not configured (no release folder), say that, give the
+     user the protected text, and tell them to set a release folder
+     (`REDACTA_RELEASE_DIR`). Do not offer the legacy tools as a workaround:
+     `reinstate` needs a token map this session does not have, and getting
+     one means `redact`, which puts every identifier into the conversation.
+   - If the receipt has a `confirmation_note`, the user was not asked before
+     the file was written. Tell them so in plain words.
    - Use `release_to_client` only if the user explicitly asks to see the
      restored text in the conversation and the tool is available. It puts the
      identifiers into the conversation, which is what this workflow avoids.
 
-5. **Discard the session** with `discard_session` once the user has what they
-   need. Sessions also expire on their own, but discarding ends the mapping at
-   once.
+5. **Discard the session** with `discard_session` once the release is done.
+   Sessions also expire on their own, but discarding ends the mapping at once.
+
+6. **Report where the real details are now.** Name the released file. If the
+   user pasted the original text into this conversation, say that the
+   identifiers were already in the conversation before `protect` ran, and
+   that Redacta protected only what happened after. Never say the identifiers
+   did not reach the conversation unless the original text reached Redacta
+   some other way.
 
 ## Do not
+
+- Finish without step 5 and step 6.
 
 - Use the legacy `redact`, `reinstate` or `self_check` tools unless the user
   asks for them by name. `redact` returns the full token map into the

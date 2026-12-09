@@ -79,6 +79,7 @@ describe.each<Era>(["2025", "2026-07-28"])("release confirmation, %s client", (e
       expect(c.asked[0]).not.toMatch(/Hartley|943/);
       const receipt = parse(r);
       expect(receipt.confirmation).toBe("user");
+      expect(receipt.confirmation_note).toBeUndefined();
       expect(readFileSync(receipt.file, "utf8")).toBe(RESTORED);
       expect(JSON.stringify(r)).not.toMatch(/Hartley|943 476/);
     } finally {
@@ -111,6 +112,7 @@ describe.each<Era>(["2025", "2026-07-28"])("release confirmation, %s client", (e
       const session_id = await protect(c.client);
       const receipt = parse(await c.client.callTool({ name: "release_to_file", arguments: { text: DRAFT, session_id } }));
       expect(receipt.confirmation).toBe("not_asked");
+      expect(receipt.confirmation_note).toMatch(/not asked/);
       expect(readFileSync(receipt.file, "utf8")).toBe(RESTORED);
     } finally {
       await c.close();
@@ -183,7 +185,7 @@ describe("skills folder", () => {
     await client.connect(a);
     const tools = new Set((await client.listTools()).tools.map((t) => t.name));
     await client.close();
-    const notTools = new Set(["session_id", "self_check", "sanitized_text"].filter((n) => !tools.has(n)));
+    const notTools = new Set(["session_id", "self_check", "sanitized_text", "confirmation_note"].filter((n) => !tools.has(n)));
     expect([...named].filter((n) => !tools.has(n) && !notTools.has(n))).toEqual([]);
   });
 });
