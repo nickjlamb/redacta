@@ -39,18 +39,29 @@ export interface ProtectResult {
   self_check: ResidualFinding[];
 }
 
+/**
+ * How a release was confirmed: "user" (the user said yes in the client's
+ * confirmation prompt) or "not_asked" (the client cannot show one and the
+ * server is in "ask" mode, so the operator's configuration is the consent).
+ */
+export type Confirmation = "user" | "not_asked";
+
 export interface FileReleaseResult {
   file: string;
   bytes: number;
   tokens_restored: number;
   changed: boolean;
+  confirmation: Confirmation;
 }
 
 export interface ClientReleaseResult {
   text: string;
   changed: boolean;
   warning: string;
+  confirmation: Confirmation;
 }
+
+export type ReleaseKind = "file" | "client";
 
 export interface CheckOutputResult {
   safe: boolean;
@@ -108,24 +119,51 @@ export class Boundary {
     };
   }
 
-  releaseToFile(text: string, sessionId: string): FileReleaseResult {
-    if (this.config.releaseMode === "off" || this.config.releaseMode === "client") {
+  /** Throw the error a release of this kind would fail with, before anyone is asked. */
+  private assertReleaseAllowed(kind: ReleaseKind): void {
+    if (kind === "file") {
+      if (this.config.releaseMode === "off" || this.config.releaseMode === "client") {
+        this.audit.record("release_denied", null, { reason: "mode" });
+        throw new BoundaryError("File release is disabled on this server.");
+      }
+      if (!this.config.releaseDir) {
+        throw new BoundaryError(
+          "No release directory configured. Set REDACTA_RELEASE_DIR to an " +
+            "existing directory where restored output may be written."
+        );
+      }
+    } else if (this.config.releaseMode !== "client" && this.config.releaseMode !== "both") {
       this.audit.record("release_denied", null, { reason: "mode" });
-      throw new BoundaryError("File release is disabled on this server.");
+      throw new BoundaryError("Client release is disabled on this server.");
     }
-    if (!this.config.releaseDir) {
-      throw new BoundaryError(
-        "No release directory configured. Set REDACTA_RELEASE_DIR to an " +
-          "existing directory where restored output may be written."
-      );
-    }
+  }
+
+  /**
+   * Everything a release checks, without releasing: the mode, the release
+   * directory and the session. Returns how many tokens would be restored, so
+   * the confirmation prompt can say so without showing any identifier.
+   */
+  prepareRelease(kind: ReleaseKind, text: string, sessionId: string): { tokens: number } {
+    this.assertReleaseAllowed(kind);
+    const released = this.guardSession(() => this.gateway.release(text, sessionId));
+    return { tokens: released.tokensRestored };
+  }
+
+  /** Record that the user declined a release. Nothing is written or returned. */
+  recordDeclined(kind: ReleaseKind, sessionId: string): void {
+    this.audit.record("release_declined", sessionId, { kind });
+  }
+
+  releaseToFile(text: string, sessionId: string, confirmation: Confirmation = "not_asked"): FileReleaseResult {
+    this.assertReleaseAllowed("file");
     const released = this.guardSession(() =>
       this.gateway.release(text, sessionId)
     );
-    const receipt = writeRelease(this.config.releaseDir, released.text);
+    const receipt = writeRelease(this.config.releaseDir!, released.text);
     this.audit.record("release_file", sessionId, {
       tokens_restored: released.tokensRestored,
       bytes: receipt.bytes,
+      confirmation,
       status: "ok",
     });
     return {
@@ -133,25 +171,25 @@ export class Boundary {
       bytes: receipt.bytes,
       tokens_restored: released.tokensRestored,
       changed: released.changed,
+      confirmation,
     };
   }
 
-  releaseToClient(text: string, sessionId: string): ClientReleaseResult {
-    if (this.config.releaseMode !== "client" && this.config.releaseMode !== "both") {
-      this.audit.record("release_denied", null, { reason: "mode" });
-      throw new BoundaryError("Client release is disabled on this server.");
-    }
+  releaseToClient(text: string, sessionId: string, confirmation: Confirmation = "not_asked"): ClientReleaseResult {
+    this.assertReleaseAllowed("client");
     const released = this.guardSession(() =>
       this.gateway.release(text, sessionId)
     );
     this.audit.record("release_client", sessionId, {
       tokens_restored: released.tokensRestored,
+      confirmation,
       status: "ok",
     });
     return {
       text: released.text,
       changed: released.changed,
       warning: CLIENT_RELEASE_WARNING,
+      confirmation,
     };
   }
 

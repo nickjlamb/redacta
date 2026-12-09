@@ -8,6 +8,13 @@
 
 export type ReleaseMode = "file" | "client" | "both" | "off";
 
+/**
+ * Whether a release asks the user first. "ask" (default): ask whenever the
+ * client can show a confirmation prompt, otherwise release as before and say
+ * so in the receipt. "require": refuse to release when the client cannot ask.
+ */
+export type ConfirmRelease = "ask" | "require";
+
 export interface Config {
   /** Where restored output may go. Default: "file" (receipt-only responses). */
   releaseMode: ReleaseMode;
@@ -21,6 +28,8 @@ export interface Config {
   auditLog: string | null;
   /** Whether the v1 tools (redact / reinstate / self_check) are registered. */
   legacyTools: boolean;
+  /** Whether releases ask the user for confirmation first. */
+  confirmRelease: ConfirmRelease;
 }
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
@@ -45,5 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxSessions: intEnv("REDACTA_MAX_SESSIONS", 64, 1, 10_000),
     auditLog: env.REDACTA_AUDIT_LOG?.trim() || null,
     legacyTools: env.REDACTA_LEGACY_TOOLS !== "0",
+    confirmRelease:
+      (env.REDACTA_CONFIRM_RELEASE ?? "").toLowerCase() === "require" ? "require" : "ask",
   };
 }

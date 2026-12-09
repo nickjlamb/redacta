@@ -16,6 +16,7 @@ export type AuditEvent =
   | "release_file"
   | "release_client"
   | "release_denied"
+  | "release_declined"
   | "check_output"
   | "discard";
 
