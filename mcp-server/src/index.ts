@@ -58,7 +58,7 @@ const CATEGORIES_SCHEMA = z
       "fax, licence, device-serial, VIN and health-plan numbers."
   );
 
-export const SERVER_VERSION = "3.0.0";
+export const SERVER_VERSION = "3.0.1";
 
 /**
  * The skills/ folder. Beside dist/ in the npm package (../skills), and beside
@@ -216,7 +216,11 @@ export function createServer(config: Config = loadConfig(), skills?: SkillCatalo
           "a receipt — file path, size, and counts — so restored data never " +
           "enters the model context. This is the privacy-preserving way to " +
           "complete the round trip. The user is asked to confirm first " +
-          "where the client supports it.",
+          "where the client supports it. When reporting the result, say " +
+          "where the real details now exist: the released file, and also " +
+          "this conversation if the user pasted the original text into it. " +
+          "Never claim the identifiers did not reach the conversation unless " +
+          "the original text reached Redacta without passing through it.",
         inputSchema: z.object({
           text: z
             .string()

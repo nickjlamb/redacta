@@ -52,6 +52,8 @@ export interface FileReleaseResult {
   tokens_restored: number;
   changed: boolean;
   confirmation: Confirmation;
+  /** Present when the user was not asked: says so in words a model will repeat. */
+  confirmation_note?: string;
 }
 
 export interface ClientReleaseResult {
@@ -59,6 +61,7 @@ export interface ClientReleaseResult {
   changed: boolean;
   warning: string;
   confirmation: Confirmation;
+  confirmation_note?: string;
 }
 
 export type ReleaseKind = "file" | "client";
@@ -69,6 +72,11 @@ export interface CheckOutputResult {
   sanitized_text: string;
   self_check: ResidualFinding[];
 }
+
+export const NOT_ASKED_NOTE =
+  "The user was not asked to confirm this release: this client cannot show " +
+  "a confirmation prompt, and the server allows release without one " +
+  "(REDACTA_CONFIRM_RELEASE=ask). Tell the user this.";
 
 export const CLIENT_RELEASE_WARNING =
   "Restored identifiers are now present in this tool result and may enter " +
@@ -172,6 +180,7 @@ export class Boundary {
       tokens_restored: released.tokensRestored,
       changed: released.changed,
       confirmation,
+      ...(confirmation === "not_asked" && { confirmation_note: NOT_ASKED_NOTE }),
     };
   }
 
@@ -190,6 +199,7 @@ export class Boundary {
       changed: released.changed,
       warning: CLIENT_RELEASE_WARNING,
       confirmation,
+      ...(confirmation === "not_asked" && { confirmation_note: NOT_ASKED_NOTE }),
     };
   }
 

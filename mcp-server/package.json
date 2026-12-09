@@ -1,6 +1,6 @@
 {
   "name": "redacta-mcp",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "mcpName": "io.github.nickjlamb/redacta-mcp",
   "description": "MCP server that acts as a stateful privacy boundary: pseudonymises patient identifiers and PII before they reach an AI agent, keeps the reversal mapping outside the model context, and restores identifiers only at the trusted boundary. Runs locally, nothing leaves your machine.",
   "license": "MIT-0",

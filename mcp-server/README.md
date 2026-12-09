@@ -61,7 +61,10 @@ release folder, unknown session) fails before anyone is asked.
 A client that cannot show a confirmation prompt (one without MCP
 elicitation support) still gets the release by default, because setting a
 release folder is already the operator's consent; the receipt then says
-`"confirmation": "not_asked"` instead of `"user"`. Set
+`"confirmation": "not_asked"` instead of `"user"`, plus a `confirmation_note`
+telling the model to say so. As of December 2026, Claude Desktop and Claude
+Code do not show these prompts to local MCP servers, so releases there are
+`not_asked`. Set
 `REDACTA_CONFIRM_RELEASE=require` to refuse releases from such clients instead.
 
 ## Sessions
